@@ -11,6 +11,7 @@ function AdminDashboard() {
   // STATES
   // =====================================
   const [incidents, setIncidents] = useState([]);
+  const [reportedIncidents, setReportedIncidents] = useState([]);
   const [loading, setLoading] = useState(true);
   const [incidentError, setIncidentError] = useState("");
   const [refreshingIncidents, setRefreshingIncidents] = useState(false);
@@ -50,6 +51,19 @@ function AdminDashboard() {
     }
   }, []);
 
+  const fetchReportedIncidents = useCallback(async () => {
+    try {
+      const response = await api.get("/incident-reports");
+      if (!Array.isArray(response.data)) {
+        throw new Error("The incident report service returned an invalid response.");
+      }
+
+      setReportedIncidents(response.data);
+    } catch (error) {
+      console.error("Failed to fetch map incident reports:", error);
+    }
+  }, []);
+
   const fetchUsers = useCallback(async () => {
     try {
       const response = await api.get("/users");
@@ -71,17 +85,28 @@ function AdminDashboard() {
   useEffect(() => {
     const initialLoad = window.setTimeout(() => {
       fetchIncidents();
+      fetchReportedIncidents();
       fetchUsers();
       fetchMessages();
     }, 0);
 
-    const refreshInterval = setInterval(fetchIncidents, 30_000);
+    const refreshInterval = setInterval(() => {
+      fetchIncidents();
+      fetchReportedIncidents();
+    }, 30_000);
 
     return () => {
       window.clearTimeout(initialLoad);
       clearInterval(refreshInterval);
     };
-  }, [fetchIncidents, fetchMessages, fetchUsers]);
+  }, [fetchIncidents, fetchMessages, fetchReportedIncidents, fetchUsers]);
+
+  const handleIncidentCreated = (report) => {
+    setReportedIncidents((currentReports) => [
+      report,
+      ...currentReports.filter((item) => item.incident_id !== report.incident_id),
+    ]);
+  };
 
   const handleSendMessage = async (e) => {
     e.preventDefault();
@@ -136,19 +161,37 @@ function AdminDashboard() {
   // =====================================
   // COUNTS & FILTERED RECIPIENTS
   // =====================================
-  const totalIncidents = incidents.length;
+  const allIncidents = [...incidents, ...reportedIncidents];
+  const totalIncidents = allIncidents.length;
 
-  const ongoingIncidents = incidents.filter(
+  const ongoingIncidents = allIncidents.filter(
     (i) => i.status?.toLowerCase() === "ongoing"
   ).length;
 
-  const resolvedIncidents = incidents.filter(
+  const resolvedIncidents = allIncidents.filter(
     (i) => i.status?.toLowerCase() === "resolved"
   ).length;
 
-  const affectedBarangays = [
-    ...new Set(incidents.map((i) => i.barangay))
-  ].length;
+  const affectedBarangays = new Set(
+    allIncidents.flatMap((incident) => {
+      const barangayName = typeof incident.barangay_name === "string"
+        ? incident.barangay_name.trim().toLowerCase()
+        : "";
+      if (barangayName) {
+        return [`name:${barangayName}`];
+      }
+
+      const barangayId = Number(incident.barangay_id);
+      if (Number.isInteger(barangayId) && barangayId > 0) {
+        return [`id:${barangayId}`];
+      }
+
+      const barangay = typeof incident.barangay === "string"
+        ? incident.barangay.trim().toLowerCase()
+        : "";
+      return barangay ? [`name:${barangay}`] : [];
+    }),
+  ).size;
 
   const potentialResponders = users.filter((u) => {
     const role = u.role?.toLowerCase();
@@ -282,7 +325,10 @@ function AdminDashboard() {
                 </span>
                 <button
                   type="button"
-                  onClick={fetchIncidents}
+                  onClick={() => {
+                    fetchIncidents();
+                    fetchReportedIncidents();
+                  }}
                   disabled={refreshingIncidents}
                   aria-label="Refresh incident locations"
                 >
@@ -311,7 +357,10 @@ function AdminDashboard() {
                     Could not refresh incident locations. Showing the last successful update.
                   </p>
                 )}
-                <IncidentMap incidents={incidents} />
+                <IncidentMap
+                  incidents={[...incidents, ...reportedIncidents]}
+                  onIncidentCreated={handleIncidentCreated}
+                />
               </>
             )}
           </div>

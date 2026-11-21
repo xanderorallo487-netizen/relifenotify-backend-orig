@@ -6,9 +6,11 @@ import {
   Popup,
   TileLayer,
   useMap,
+  useMapEvents,
 } from "react-leaflet";
 
 import "leaflet/dist/leaflet.css";
+import api from "../services/api";
 import markerIcon2x from "leaflet/dist/images/marker-icon-2x.png";
 import markerIcon from "leaflet/dist/images/marker-icon.png";
 import markerShadow from "leaflet/dist/images/marker-shadow.png";
@@ -115,8 +117,31 @@ function FitIncidentsButton({ points }) {
   );
 }
 
-function IncidentMap({ incidents = [] }) {
+function MapClickHandler({ onSelectLocation }) {
+  useMapEvents({
+    click(event) {
+      onSelectLocation(event.latlng);
+    },
+  });
+
+  return null;
+}
+
+const initialReportForm = {
+  barangay_name: "",
+  incident_type: "",
+  title: "",
+  description: "",
+  location: "",
+  severity: "Medium",
+};
+
+function IncidentMap({ incidents = [], onIncidentCreated }) {
   const [tileError, setTileError] = useState(false);
+  const [selectedLocation, setSelectedLocation] = useState(null);
+  const [reportForm, setReportForm] = useState(initialReportForm);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [reportError, setReportError] = useState("");
   const points = useMemo(
     () => incidents.flatMap((incident, index) => {
       const position = getPosition(incident);
@@ -128,11 +153,72 @@ function IncidentMap({ incidents = [] }) {
   );
   const unmappedCount = incidents.length - points.length;
 
+  const handleSelectLocation = ({ lat, lng }) => {
+    setSelectedLocation({ lat, lng });
+    setReportForm(initialReportForm);
+    setReportError("");
+  };
+
+  const handleReportSubmit = async (event) => {
+    event.preventDefault();
+    if (!selectedLocation) return;
+
+    setReportError("");
+
+    const user = (() => {
+      try {
+        return JSON.parse(localStorage.getItem("user") || "null");
+      } catch {
+        return null;
+      }
+    })();
+
+    if (!user?.id) {
+      setReportError("Hindi makita ang officer account ID. Mag-sign in muli.");
+      return;
+    }
+
+    setIsSubmitting(true);
+
+    try {
+      const response = await api.post("/incident-reports", {
+        ...reportForm,
+        barangay_id: null,
+        barangay_name: reportForm.barangay_name.trim(),
+        officer_id: user.id,
+        latitude: selectedLocation.lat,
+        longitude: selectedLocation.lng,
+        status: "Pending",
+      });
+
+      onIncidentCreated?.(response.data.report);
+      setSelectedLocation(null);
+      setReportForm(initialReportForm);
+    } catch (error) {
+      const serverMessage = error.response?.data?.error;
+      if (
+        error.response?.status === 500 &&
+        serverMessage === "Failed to create incident report"
+      ) {
+        setReportError(
+          "The server database has not been updated for Barangay names yet. Run the incident_reports_barangay_name.sql migration and redeploy the backend.",
+        );
+      } else {
+        setReportError(
+          serverMessage || "Hindi na-save ang incident report. Subukan muli.",
+        );
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   return (
     <div className="incident-map-shell">
       <div className="incident-map-status" aria-live="polite">
         <span className="incident-map-status-dot" />
         {points.length} of {incidents.length} incidents mapped
+        <span className="incident-map-click-hint">Click map to report</span>
         {unmappedCount > 0 && (
           <span className="incident-map-unmapped">
             {unmappedCount} missing valid GPS coordinates
@@ -156,6 +242,7 @@ function IncidentMap({ incidents = [] }) {
         />
         <MapController points={points} />
         <FitIncidentsButton points={points} />
+        <MapClickHandler onSelectLocation={handleSelectLocation} />
 
         {points.map(({ incident, index, position }) => (
           <Marker
@@ -165,7 +252,8 @@ function IncidentMap({ incidents = [] }) {
             <Popup>
               <div className="incident-map-popup">
                 <h3>{incident.incident_type || incident.title || "Incident"}</h3>
-                <p><strong>Barangay:</strong> {incident.barangay || "Not specified"}</p>
+                <p><strong>Barangay:</strong> {incident.barangay_name || incident.barangay || "Not specified"}</p>
+                <p><strong>Location:</strong> {incident.location || "Not specified"}</p>
                 <p><strong>Status:</strong> {incident.status || "Unknown"}</p>
                 {incident.description && <p>{incident.description}</p>}
                 <p className="incident-map-coordinates">
@@ -175,11 +263,144 @@ function IncidentMap({ incidents = [] }) {
             </Popup>
           </Marker>
         ))}
+        {selectedLocation && (
+          <Marker position={[selectedLocation.lat, selectedLocation.lng]} />
+        )}
       </MapContainer>
+
+      {selectedLocation && (
+        <div
+          className="incident-report-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !isSubmitting) {
+              setSelectedLocation(null);
+            }
+          }}
+        >
+          <form
+            className="incident-report-dialog"
+            onSubmit={handleReportSubmit}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="incident-report-title"
+          >
+            <div className="incident-report-dialog-heading">
+              <div>
+                <span className="incident-report-eyebrow">NEW MAP REPORT</span>
+                <h2 id="incident-report-title">Report an incident</h2>
+                <p>Pin location selected. Add details to save this report.</p>
+              </div>
+              <button
+                type="button"
+                className="incident-report-close"
+                aria-label="Close incident report form"
+                disabled={isSubmitting}
+                onClick={() => setSelectedLocation(null)}
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="incident-report-coordinate">
+              <span>PIN COORDINATES</span>
+              <strong>
+                {selectedLocation.lat.toFixed(5)}, {selectedLocation.lng.toFixed(5)}
+              </strong>
+            </div>
+
+            {reportError && <p className="incident-report-error" role="alert">{reportError}</p>}
+
+            <div className="incident-report-fields">
+              <label>
+                Incident type
+                <select
+                  required
+                  value={reportForm.incident_type}
+                  onChange={(event) => setReportForm({ ...reportForm, incident_type: event.target.value })}
+                >
+                  <option value="">Select type</option>
+                  <option>Flood</option>
+                  <option>Fire</option>
+                  <option>Landslide</option>
+                  <option>Road Accident</option>
+                  <option>Other</option>
+                </select>
+              </label>
+              <label>
+                Report title
+                <input
+                  required
+                  maxLength="150"
+                  value={reportForm.title}
+                  onChange={(event) => setReportForm({ ...reportForm, title: event.target.value })}
+                  placeholder="Short incident summary"
+                />
+              </label>
+              <label>
+                Barangay name
+                <input
+                  required
+                  value={reportForm.barangay_name}
+                  onChange={(event) => setReportForm({ ...reportForm, barangay_name: event.target.value })}
+                  maxLength="150"
+                  placeholder="Enter barangay"
+                />
+              </label>
+              <label>
+                Specific location / landmark
+                <input
+                  required
+                  maxLength="200"
+                  value={reportForm.location}
+                  onChange={(event) => setReportForm({ ...reportForm, location: event.target.value })}
+                  placeholder="Enter nearby landmark or address"
+                />
+              </label>
+              <label>
+                Severity
+                <select
+                  value={reportForm.severity}
+                  onChange={(event) => setReportForm({ ...reportForm, severity: event.target.value })}
+                >
+                  <option>Low</option>
+                  <option>Medium</option>
+                  <option>High</option>
+                  <option>Critical</option>
+                </select>
+              </label>
+              <label className="incident-report-field-wide">
+                Description
+                <textarea
+                  required
+                  rows="3"
+                  maxLength="2000"
+                  value={reportForm.description}
+                  onChange={(event) => setReportForm({ ...reportForm, description: event.target.value })}
+                  placeholder="Describe what happened and any immediate needs"
+                />
+              </label>
+            </div>
+
+            <div className="incident-report-actions">
+              <button
+                type="button"
+                className="incident-report-cancel"
+                disabled={isSubmitting}
+                onClick={() => setSelectedLocation(null)}
+              >
+                Cancel
+              </button>
+              <button type="submit" className="incident-report-submit" disabled={isSubmitting}>
+                {isSubmitting ? "Saving report..." : "Save incident report"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {incidents.length === 0 && (
         <div className="incident-map-empty">
-          No incidents to display yet. New reports with GPS coordinates will appear here.
+          No incidents to display yet. Click a map location to create the first report.
         </div>
       )}
 

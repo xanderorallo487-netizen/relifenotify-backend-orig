@@ -407,29 +407,6 @@ app.get("/api/esp32/status", (req, res) => {
 
 
 // =====================================
-// SERVER START
-// =====================================
-
-app.listen(PORT, () => {
-
-  console.log("");
-  console.log("=====================================");
-  console.log("       NODE.JS BACKEND STARTED");
-  console.log("=====================================");
-  console.log(
-    `Server running on port ${PORT}`
-  );
-  console.log(
-    `ESP32 endpoint: /api/esp32/flood-alert`
-  );
-  console.log(
-    `ESP32 status: /api/esp32/status`
-  );
-  console.log("=====================================");
-  console.log("");
-
-});
-// =====================================
 // ROUTES
 // =====================================
 
@@ -1199,8 +1176,20 @@ app.get(
 
 app.listen(PORT, () => {
 
+  console.log("");
+  console.log("=====================================");
+  console.log("       NODE.JS BACKEND STARTED");
+  console.log("=====================================");
   console.log(
     `Server running on port ${PORT}`
   );
+  console.log(
+    `ESP32 endpoint: /api/esp32/flood-alert`
+  );
+  console.log(
+    `ESP32 status: /api/esp32/status`
+  );
+  console.log("=====================================");
+  console.log("");
 
 });

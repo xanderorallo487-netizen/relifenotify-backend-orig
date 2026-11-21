@@ -482,6 +482,13 @@
   box-shadow: 0 0 0 3px #def1e8;
 }
 
+.incident-map-click-hint {
+  padding-left: 8px;
+  border-left: 1px solid #dce7e3;
+  color: #16735f;
+  font-weight: 700;
+}
+
 .incident-map-unmapped {
   padding-left: 7px;
   border-left: 1px solid #dce7e3;
@@ -558,6 +565,188 @@
   color: #7a8b87;
   font-size: 10px;
   font-variant-numeric: tabular-nums;
+}
+
+.incident-report-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(15, 35, 31, .56);
+  backdrop-filter: blur(3px);
+}
+
+.incident-report-dialog {
+  width: min(100%, 620px);
+  max-height: min(90vh, 820px);
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: clamp(20px, 4vw, 32px);
+  border: 1px solid #e1eae6;
+  border-radius: 18px;
+  background: #fff;
+  box-shadow: 0 24px 80px rgba(13, 43, 35, .28);
+  color: #1d3833;
+  font-family: var(--admin-font);
+}
+
+.incident-report-dialog-heading,
+.incident-report-actions {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.incident-report-eyebrow {
+  color: #23816c;
+  font-size: 10px;
+  font-weight: 850;
+  letter-spacing: 1.4px;
+}
+
+.incident-report-dialog h2 {
+  margin: 5px 0;
+  color: #173d35;
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -.5px;
+}
+
+.incident-report-dialog-heading p {
+  color: #71817e;
+  font-size: 12px;
+}
+
+.incident-report-close {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+  border: 1px solid #e1eae6;
+  border-radius: 9px;
+  background: #f7faf8;
+  color: #52635f;
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.incident-report-coordinate {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 20px 0;
+  padding: 12px 14px;
+  border: 1px solid #d8ece4;
+  border-radius: 10px;
+  background: #f2faf6;
+}
+
+.incident-report-coordinate span {
+  color: #68827a;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: .9px;
+}
+
+.incident-report-coordinate strong {
+  color: #186d59;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.incident-report-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 15px;
+}
+
+.incident-report-fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: #425854;
+  font-size: 11px;
+  font-weight: 750;
+}
+
+.incident-report-field-wide {
+  grid-column: 1 / -1;
+}
+
+.incident-report-fields input,
+.incident-report-fields select,
+.incident-report-fields textarea {
+  width: 100%;
+  min-height: 42px;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: 1px solid #dce6e2;
+  border-radius: 9px;
+  outline: none;
+  background: #fbfdfc;
+  color: #1f3531;
+  font: inherit;
+  font-size: 12px;
+}
+
+.incident-report-fields textarea {
+  min-height: 88px;
+  resize: vertical;
+}
+
+.incident-report-fields input:focus,
+.incident-report-fields select:focus,
+.incident-report-fields textarea:focus {
+  border-color: #3a9c7d;
+  box-shadow: 0 0 0 3px rgba(58, 156, 125, .13);
+}
+
+.incident-report-error {
+  margin: 0 0 14px;
+  color: #a23838;
+  font-size: 12px;
+}
+
+.incident-report-actions {
+  justify-content: flex-end;
+  margin-top: 22px;
+}
+
+.incident-report-cancel,
+.incident-report-submit {
+  min-height: 42px;
+  padding: 0 16px;
+  border-radius: 9px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 750;
+  cursor: pointer;
+}
+
+.incident-report-cancel {
+  border: 1px solid #dce6e2;
+  background: #fff;
+  color: #52635f;
+}
+
+.incident-report-submit {
+  border: 0;
+  background: #15745d;
+  color: #fff;
+}
+
+.incident-report-submit:hover:not(:disabled) {
+  background: #105d4b;
+}
+
+.incident-report-cancel:disabled,
+.incident-report-submit:disabled,
+.incident-report-close:disabled {
+  opacity: .6;
+  cursor: wait;
 }
 
 .incident-map-message {
@@ -660,6 +849,7 @@
     padding: 7px 8px;
     font-size: 9px;
   }
+  .incident-map-click-hint { display: none; }
   .incident-map-unmapped { padding-left: 5px; }
   .incident-map-fit {
     right: 8px;
@@ -674,6 +864,11 @@
     align-items: flex-start;
     flex-direction: column;
   }
+  .incident-report-backdrop { padding: 10px; }
+  .incident-report-fields { grid-template-columns: 1fr; }
+  .incident-report-field-wide { grid-column: auto; }
+  .incident-report-coordinate { flex-direction: column; }
+  .incident-report-actions > button { flex: 1; }
   .admin-content > div > div:has(> h2),
   .admin-content > div > section:has(> h2),
   .admin-content > main > div:has(> h2) {

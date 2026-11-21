@@ -1,5 +1,7 @@
 const express = require("express");
 const pool = require("../config/db");
+const QRCode = require("qrcode");
+const { randomBytes } = require("crypto");
 
 const router = express.Router();
 
@@ -33,6 +35,84 @@ router.get("/", async (req, res) => {
 
 });
 
+router.get("/qr/:code", async (req, res) => {
+  const code = req.params.code.trim();
+
+  if (!code) {
+    return res.status(400).json({ error: "QR code is required" });
+  }
+
+  try {
+    const image = await QRCode.toBuffer(code, {
+      type: "png",
+      width: 240,
+      margin: 1,
+    });
+
+    res.type("png").send(image);
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: "Failed to generate evacuee QR code" });
+  }
+});
+
+router.post("/scan", async (req, res) => {
+  const qrCode = typeof req.body.qr_code === "string"
+    ? req.body.qr_code.trim()
+    : "";
+  const { action } = req.body;
+
+  if (!qrCode || !["check-in", "check-out"].includes(action)) {
+    return res.status(400).json({
+      error: "A QR code and valid attendance action are required",
+    });
+  }
+
+  try {
+    const matches = await pool.query(
+      `SELECT attendance_id
+       FROM evacuee_attendance_tracking
+       WHERE qr_code = $1
+       ORDER BY check_in_time DESC`,
+      [qrCode],
+    );
+
+    if (matches.rows.length === 0) {
+      return res.status(404).json({ error: "No evacuee matches this QR code" });
+    }
+
+    if (matches.rows.length > 1) {
+      return res.status(409).json({
+        error: "This QR code is assigned to multiple evacuees",
+      });
+    }
+
+    const attendanceId = matches.rows[0].attendance_id;
+    const result = await pool.query(
+      `UPDATE evacuee_attendance_tracking
+       SET status = $1,
+           check_in_time = CASE WHEN $2 = 'check-in' THEN CURRENT_TIMESTAMP ELSE check_in_time END,
+           check_out_time = CASE WHEN $2 = 'check-out' THEN CURRENT_TIMESTAMP ELSE NULL END,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE attendance_id = $3
+       RETURNING *`,
+      [
+        action === "check-in" ? "Inside" : "Checked Out",
+        action,
+        attendanceId,
+      ],
+    );
+
+    res.json({
+      message: action === "check-in" ? "Evacuee checked in" : "Evacuee checked out",
+      data: result.rows[0],
+    });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: "Failed to record QR attendance" });
+  }
+});
+
 
 // =====================================
 // CHECK IN EVACUEE
@@ -62,6 +142,17 @@ router.post("/", async (req, res) => {
     remarks
 
   } = req.body;
+
+  if (
+    typeof evacuee_name !== "string" ||
+    !evacuee_name.trim() ||
+    typeof evacuation_center !== "string" ||
+    !evacuation_center.trim()
+  ) {
+    return res.status(400).json({
+      error: "Evacuee name and evacuation center are required",
+    });
+  }
 
   try {
 
@@ -112,16 +203,18 @@ router.post("/", async (req, res) => {
 
       evacuation_center,
 
-      qr_code,
+      typeof qr_code === "string" && qr_code.trim()
+        ? qr_code.trim()
+        : `QR-${randomBytes(8).toString("hex").toUpperCase()}`,
 
       gender,
       age,
 
       contact_number,
 
-      status,
+      status || "Inside",
 
-      remarks
+      remarks,
 
     ]);
 

@@ -220,7 +220,7 @@ const IncidentReports = () => {
                 >
 
                   <th style={thStyle}>ID</th>
-                  <th style={thStyle}>Barangay ID</th>
+                  <th style={thStyle}>Barangay</th>
                   <th style={thStyle}>Officer ID</th>
                   <th style={thStyle}>Incident Type</th>
                   <th style={thStyle}>Title</th>
@@ -273,7 +273,7 @@ const IncidentReports = () => {
 
                       <td style={tdStyle}>
                         {
-                          incident.barangay_id
+                          incident.barangay_name || incident.barangay_id || "—"
                         }
                       </td>
 

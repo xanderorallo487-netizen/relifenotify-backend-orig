@@ -5,6 +5,8 @@
   "main": "src/server.js",
   "scripts": {
     "dev": "nodemon src/server.js",
+    "migrate": "node scripts/migrateIncidentReportsBarangayName.js",
+    "prestart": "npm run migrate",
     "start": "node src/server.js"
   },
   "keywords": [

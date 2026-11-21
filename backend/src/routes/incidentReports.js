@@ -95,6 +95,7 @@ router.post("/", async (req, res) => {
 
   const {
     barangay_id,
+    barangay_name,
     officer_id,
     incident_type,
     title,
@@ -107,6 +108,47 @@ router.post("/", async (req, res) => {
     status
   } = req.body;
 
+  const parsedBarangayId = Number(barangay_id);
+  const barangayId = Number.isInteger(parsedBarangayId) && parsedBarangayId > 0
+    ? parsedBarangayId
+    : null;
+  const barangayName = typeof barangay_name === "string" && barangay_name.trim()
+    ? barangay_name.trim()
+    : null;
+  const officerId = Number(officer_id);
+  const lat = Number(latitude);
+  const lng = Number(longitude);
+
+  if (
+    !Number.isInteger(officerId) ||
+    officerId < 1 ||
+    (!barangayName && !barangayId) ||
+    typeof incident_type !== "string" ||
+    !incident_type.trim() ||
+    typeof title !== "string" ||
+    !title.trim() ||
+    typeof description !== "string" ||
+    !description.trim() ||
+    typeof location !== "string" ||
+    !location.trim() ||
+    latitude === undefined ||
+    latitude === null ||
+    latitude === "" ||
+    longitude === undefined ||
+    longitude === null ||
+    longitude === "" ||
+    !Number.isFinite(lat) ||
+    lat < -90 ||
+    lat > 90 ||
+    !Number.isFinite(lng) ||
+    lng < -180 ||
+    lng > 180
+  ) {
+    return res.status(400).json({
+      error: "Provide a barangay name or ID, a valid officer ID, incident details, and GPS coordinates"
+    });
+  }
+
   try {
 
     const newReport =
@@ -114,6 +156,7 @@ router.post("/", async (req, res) => {
         INSERT INTO incident_reports
         (
           barangay_id,
+          barangay_name,
           officer_id,
           incident_type,
           title,
@@ -127,20 +170,21 @@ router.post("/", async (req, res) => {
         )
         VALUES
         (
-          $1,$2,$3,$4,$5,
-          $6,$7,$8,$9,$10,$11
+          $1,$2,$3,$4,$5,$6,
+          $7,$8,$9,$10,$11,$12
         )
         RETURNING *
       `,
       [
-        barangay_id,
-        officer_id,
+        barangayId,
+        barangayName,
+        officerId,
         incident_type,
         title,
         description,
         location,
-        latitude,
-        longitude,
+        lat,
+        lng,
         photo,
         severity,
         status
