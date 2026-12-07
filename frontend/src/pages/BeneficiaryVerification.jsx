@@ -1,234 +1,369 @@
-import { useEffect, useState } from "react";
-import api from "../services/api";
+import { useCallback, useEffect, useState } from "react";
+import { Html5QrcodeScanner } from "html5-qrcode";
 import { useNavigate } from "react-router-dom";
-
-// COMPONENTS
 import AdminLayout from "../components/AdminLayout";
+import api from "../services/api";
 
 function BeneficiaryVerification() {
   const navigate = useNavigate();
   const [beneficiaries, setBeneficiaries] = useState([]);
-  const [qrImages, setQrImages] = useState({});
+  const [residentIds, setResidentIds] = useState({});
+  const [token, setToken] = useState("");
+  const [preview, setPreview] = useState(null);
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
 
-  useEffect(() => {
-    fetchBeneficiaries();
+  const fetchBeneficiaries = useCallback(async () => {
+    setLoading(true);
+    try {
+      const response = await api.get("/beneficiaries");
+      setBeneficiaries(response.data.beneficiaries ?? []);
+      setError("");
+    } catch (requestError) {
+      setError(
+        requestError.response?.data?.message ??
+          "Unable to load beneficiary records. Please sign in with a staff account.",
+      );
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  // =====================================
-  // LOGOUT HANDLER
-  // =====================================
+  useEffect(() => {
+    const timer = window.setTimeout(fetchBeneficiaries, 0);
+    return () => window.clearTimeout(timer);
+  }, [fetchBeneficiaries]);
+
+  useEffect(() => {
+    if (!scannerOpen) return undefined;
+
+    const scanner = new Html5QrcodeScanner(
+      "beneficiary-qr-reader",
+      { fps: 10, qrbox: { width: 240, height: 240 } },
+      false,
+    );
+    scanner.render(
+      (decodedText) => {
+        setToken(decodedText.trim());
+        setPreview(null);
+        setScannerOpen(false);
+        setMessage("QR token scanned. Preview it before confirming the handoff.");
+        setError("");
+      },
+      () => {},
+    );
+
+    return () => {
+      scanner.clear().catch((scannerError) => {
+        console.error("Could not stop the QR scanner:", scannerError);
+      });
+    };
+  }, [scannerOpen]);
+
+  const linkResident = async (beneficiary) => {
+    const residentId = Number(residentIds[beneficiary.id]);
+    if (!Number.isInteger(residentId) || residentId < 1) {
+      setError("Enter a valid resident account ID.");
+      return;
+    }
+    if (
+      !window.confirm(
+        "Confirm that you checked this resident's identity in person before linking the account.",
+      )
+    ) {
+      return;
+    }
+
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const response = await api.post(`/beneficiaries/link/${beneficiary.id}`, {
+        residentId,
+        identityVerified: true,
+      });
+      setMessage(response.data.message);
+      await fetchBeneficiaries();
+    } catch (requestError) {
+      setError(
+        requestError.response?.data?.message ?? "Could not link the resident account.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const previewToken = async () => {
+    if (!token.trim()) {
+      setError("Scan or enter the resident's QR token first.");
+      return;
+    }
+
+    setBusy(true);
+    setError("");
+    setMessage("");
+    setPreview(null);
+    try {
+      const response = await api.post("/beneficiaries/preview", {
+        token: token.trim(),
+      });
+      setPreview(response.data.beneficiary);
+    } catch (requestError) {
+      setError(
+        requestError.response?.data?.message ?? "Could not validate this QR token.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirmHandoff = async () => {
+    if (!preview) return;
+    if (
+      !window.confirm(
+        `Confirm that the relief package was handed to ${preview.full_name}?`,
+      )
+    ) {
+      return;
+    }
+
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const response = await api.post("/beneficiaries/redeem", {
+        token: token.trim(),
+      });
+      setMessage(response.data.message);
+      setToken("");
+      setPreview(null);
+      await fetchBeneficiaries();
+    } catch (requestError) {
+      setError(
+        requestError.response?.data?.message ?? "Could not record this handoff.",
+      );
+      setPreview(null);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleLogout = () => {
-    // Clear credentials and global variables
     localStorage.removeItem("token");
     localStorage.removeItem("user");
     sessionStorage.clear();
-
-    // Redirect to routing root/login page
-    navigate("/login"); 
-  };
-
-  const fetchBeneficiaries = async () => {
-    try {
-      const response = await api.get(
-        "/beneficiaries"
-      );
-
-      if (response.data.success) {
-        setBeneficiaries(response.data.beneficiaries);
-        generateQrCodes(response.data.beneficiaries);
-      }
-    } catch (error) {
-      console.error(error);
-    }
-  };
-
-  const generateQrCodes = async (data) => {
-    let qrMap = {};
-
-    for (const person of data) {
-      try {
-        const qrResponse = await api.get(
-          `/beneficiaries/qr/${person.beneficiary_code}`
-        );
-        qrMap[person.id] = qrResponse.data.qr;
-      } catch (err) {
-        console.error(`Failed to load QR for: ${person.beneficiary_code}`, err);
-      }
-    }
-
-    setQrImages(qrMap);
-  };
-
-  const claimRelief = async (id) => {
-    try {
-      await api.put(
-        `/beneficiaries/claim/${id}`
-      );
-      fetchBeneficiaries();
-    } catch (error) {
-      console.error(error);
-    }
-  };
-
-  // Helper to color-code status badges
-  const getStatusBadgeStyle = (status) => {
-    const normalize = status?.toLowerCase() || "";
-    if (normalize === "claimed") {
-      return { color: "#16a34a", bg: "#f0fdf4" };
-    }
-    return { color: "#d97706", bg: "#fffbeb" }; // Default/Unclaimed
+    navigate("/login");
   };
 
   return (
-    <AdminLayout title={"QR-Based Beneficiary Verification"} subtitle={"Verify and monitor relief beneficiaries"}>
-      <div style={{ padding: "40px max(24px, 5%)", maxWidth: "1600px", margin: "0 auto", fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" }}>
-        {/* PANEL STRUCTURE */}
-        <div
-          style={{
-            background: "#ffffff",
-            padding: "32px",
-            borderRadius: "14px",
-            border: "1px solid #e2e8f0",
-            boxShadow: "0 1px 3px rgba(0, 0, 0, 0.02), 0 4px 12px rgba(0, 0, 0, 0.03)",
-          }}
-        >
-          <h2 style={{ margin: "0 0 6px 0", fontSize: "24px", fontWeight: "800", color: "#0f172a", letterSpacing: "-0.5px" }}>
-            Beneficiary Roster
-          </h2>
-          <p style={{ margin: "0 0 24px 0", fontSize: "14px", color: "#64748b" }}>
-            Cross-reference generated QR tokens with local identity registry logs to dispatch packages securely.
+    <AdminLayout
+      title="QR-Based Beneficiary Verification"
+      subtitle="Verify resident accounts and record relief handoffs"
+    >
+      <main style={pageStyle}>
+        <section style={panelStyle}>
+          <h2 style={headingStyle}>Scan a resident QR token</h2>
+          <p style={descriptionStyle}>
+            Scan the one-time token shown in the resident app. Check the
+            beneficiary details before separately confirming a completed handoff.
           </p>
-
-          <div style={{ overflowX: "auto" }}>
-            <table
-              width="100%"
-              style={{
-                borderCollapse: "collapse",
-                textAlign: "left",
-                fontSize: "14px"
+          <div style={rowStyle}>
+            <button
+              type="button"
+              onClick={() => {
+                setError("");
+                setMessage("");
+                setScannerOpen((open) => !open);
               }}
+              style={buttonStyle}
+              disabled={busy}
             >
+              {scannerOpen ? "Close scanner" : "Open camera scanner"}
+            </button>
+            <input
+              aria-label="QR token"
+              value={token}
+              onChange={(event) => {
+                setToken(event.target.value);
+                setPreview(null);
+              }}
+              placeholder="Or enter the token manually"
+              style={inputStyle}
+            />
+            <button
+              type="button"
+              onClick={previewToken}
+              style={secondaryButtonStyle}
+              disabled={busy}
+            >
+              Preview token
+            </button>
+          </div>
+          {scannerOpen && (
+            <div id="beneficiary-qr-reader" style={{ maxWidth: 420, marginTop: 16 }} />
+          )}
+          {preview && (
+            <div style={previewStyle}>
+              <strong>{preview.full_name}</strong>
+              <span>
+                Beneficiary code: {preview.beneficiary_code} · {preview.barangay}
+              </span>
+              <button
+                type="button"
+                onClick={confirmHandoff}
+                style={buttonStyle}
+                disabled={busy}
+              >
+                Confirm completed handoff
+              </button>
+            </div>
+          )}
+        </section>
+
+        <section style={panelStyle}>
+          <h2 style={headingStyle}>Beneficiary roster</h2>
+          <p style={descriptionStyle}>
+            Link an account only after confirming the resident&apos;s identity in
+            person. This does not match accounts by name.
+          </p>
+          {error && <p role="alert" style={errorStyle}>{error}</p>}
+          {message && <p role="status" style={successStyle}>{message}</p>}
+          <div style={{ overflowX: "auto" }}>
+            <table style={tableStyle}>
               <thead>
-                <tr style={{ borderBottom: "2px solid #f1f5f9" }}>
-                  <th style={tableHeaderStyle}>QR Code</th>
-                  <th style={tableHeaderStyle}>Beneficiary Code</th>
-                  <th style={tableHeaderStyle}>Full Name</th>
+                <tr>
+                  <th style={tableHeaderStyle}>Beneficiary code</th>
+                  <th style={tableHeaderStyle}>Full name</th>
                   <th style={tableHeaderStyle}>Barangay</th>
-                  <th style={tableHeaderStyle}>Contact</th>
                   <th style={tableHeaderStyle}>Status</th>
-                  <th style={{ ...tableHeaderStyle, textAlign: "right" }}>Action Target</th>
+                  <th style={tableHeaderStyle}>Resident account</th>
                 </tr>
               </thead>
-
               <tbody>
-                {beneficiaries.length === 0 ? (
-                  <tr>
-                    <td colSpan="7" style={{ padding: "32px 8px", textAlign: "center", color: "#94a3b8", fontSize: "14px" }}>
-                      No data entries recorded inside the beneficiary registry system.
-                    </td>
-                  </tr>
+                {loading ? (
+                  <tr><td colSpan="5" style={emptyStyle}>Loading beneficiary records…</td></tr>
+                ) : beneficiaries.length === 0 ? (
+                  <tr><td colSpan="5" style={emptyStyle}>No beneficiary records found.</td></tr>
                 ) : (
-                  beneficiaries.map((beneficiary) => {
-                    const isClaimed = beneficiary.relief_status === "Claimed";
-                    const statusMeta = getStatusBadgeStyle(beneficiary.relief_status);
-                    
-                    return (
-                      <tr
-                        key={beneficiary.id}
-                        style={{ 
-                          borderBottom: "1px solid #f1f5f9",
-                          transition: "background-color 0.1s ease"
-                        }}
-                        onMouseEnter={(e) => e.currentTarget.style.backgroundColor = "#f8fafc"}
-                        onMouseLeave={(e) => e.currentTarget.style.backgroundColor = "transparent"}
-                      >
-                        <td style={{ padding: "12px 8px", verticalAlign: "middle" }}>
-                          {qrImages[beneficiary.id] ? (
-                            <img
-                              src={qrImages[beneficiary.id]}
-                              alt="QR Verification Token"
-                              width="56"
-                              height="56"
-                              style={{ display: "block", borderRadius: "6px", border: "1px solid #e2e8f0" }}
+                  beneficiaries.map((beneficiary) => (
+                    <tr key={beneficiary.id}>
+                      <td style={cellStyle}>{beneficiary.beneficiary_code}</td>
+                      <td style={cellStyle}>{beneficiary.full_name}</td>
+                      <td style={cellStyle}>{beneficiary.barangay}</td>
+                      <td style={cellStyle}>{beneficiary.relief_status}</td>
+                      <td style={cellStyle}>
+                        {beneficiary.resident_linked ? (
+                          "Linked"
+                        ) : (
+                          <div style={rowStyle}>
+                            <input
+                              aria-label={`Resident account ID for ${beneficiary.full_name}`}
+                              type="number"
+                              min="1"
+                              value={residentIds[beneficiary.id] ?? ""}
+                              onChange={(event) =>
+                                setResidentIds((current) => ({
+                                  ...current,
+                                  [beneficiary.id]: event.target.value,
+                                }))
+                              }
+                              placeholder="Resident ID"
+                              style={smallInputStyle}
                             />
-                          ) : (
-                            <div style={{ width: "56px", height: "56px", backgroundColor: "#f1f5f9", borderRadius: "6px" }} />
-                          )}
-                        </td>
-                        <td style={{ padding: "16px 8px", fontFamily: "monospace", color: "#475569", fontWeight: "600" }}>
-                          {beneficiary.beneficiary_code}
-                        </td>
-                        <td style={{ padding: "16px 8px", fontWeight: "700", color: "#0f172a" }}>
-                          {beneficiary.full_name}
-                        </td>
-                        <td style={{ padding: "16px 8px", color: "#334155", fontWeight: "500" }}>
-                          {beneficiary.barangay}
-                        </td>
-                        <td style={{ padding: "16px 8px", color: "#64748b" }}>
-                          {beneficiary.contact_number || "—"}
-                        </td>
-                        <td style={{ padding: "16px 8px", verticalAlign: "middle" }}>
-                          <span
-                            style={{
-                              color: statusMeta.color,
-                              backgroundColor: statusMeta.bg,
-                              fontWeight: "700",
-                              fontSize: "11px",
-                              padding: "4px 10px",
-                              borderRadius: "6px",
-                              textTransform: "uppercase",
-                              display: "inline-block",
-                              whiteSpace: "nowrap"
-                            }}
-                          >
-                            {beneficiary.relief_status}
-                          </span>
-                        </td>
-                        <td style={{ padding: "16px 8px", textAlign: "right", verticalAlign: "middle" }}>
-                          <button
-                            disabled={isClaimed}
-                            onClick={() => claimRelief(beneficiary.id)}
-                            style={{
-                              padding: "8px 16px",
-                              border: "none",
-                              borderRadius: "6px",
-                              cursor: isClaimed ? "not-allowed" : "pointer",
-                              backgroundColor: isClaimed ? "#f1f5f9" : "#014421",
-                              color: isClaimed ? "#94a3b8" : "#ffffff",
-                              fontSize: "13px",
-                              fontWeight: "600",
-                              transition: "background-color 0.15s ease",
-                            }}
-                            onMouseEnter={(e) => {
-                              if (!isClaimed) e.target.style.backgroundColor = "#02592c";
-                            }}
-                            onMouseLeave={(e) => {
-                              if (!isClaimed) e.target.style.backgroundColor = "#014421";
-                            }}
-                          >
-                            {isClaimed ? "Already Claimed" : "Verify Claim"}
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })
+                            <button
+                              type="button"
+                              onClick={() => linkResident(beneficiary)}
+                              style={secondaryButtonStyle}
+                              disabled={busy || beneficiary.relief_status?.toLowerCase() === "claimed"}
+                            >
+                              Link after ID check
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  ))
                 )}
               </tbody>
             </table>
           </div>
-        </div>
-      </div>
+        </section>
+        <button type="button" onClick={handleLogout} style={logoutButtonStyle}>
+          Log out
+        </button>
+      </main>
     </AdminLayout>
   );
 }
 
+const pageStyle = {
+  padding: "32px max(20px, 4%)",
+  maxWidth: 1500,
+  margin: "0 auto",
+  fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+};
+const panelStyle = {
+  background: "#fff",
+  padding: 28,
+  borderRadius: 14,
+  border: "1px solid #e2e8f0",
+  marginBottom: 24,
+};
+const headingStyle = { margin: "0 0 8px", color: "#0f172a", fontSize: 22 };
+const descriptionStyle = { margin: "0 0 20px", color: "#64748b", lineHeight: 1.5 };
+const rowStyle = { display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 };
+const inputStyle = {
+  flex: "1 1 260px",
+  minWidth: 180,
+  padding: "11px 12px",
+  border: "1px solid #cbd5e1",
+  borderRadius: 6,
+};
+const smallInputStyle = { ...inputStyle, flex: "0 1 130px", minWidth: 110 };
+const buttonStyle = {
+  padding: "10px 14px",
+  border: 0,
+  borderRadius: 6,
+  background: "#014421",
+  color: "#fff",
+  fontWeight: 700,
+  cursor: "pointer",
+};
+const secondaryButtonStyle = {
+  ...buttonStyle,
+  background: "#e2e8f0",
+  color: "#0f172a",
+};
+const tableStyle = { width: "100%", borderCollapse: "collapse", textAlign: "left" };
 const tableHeaderStyle = {
-  padding: "12px 8px",
-  color: "#94a3b8",
-  fontWeight: "700",
-  fontSize: "11px",
+  padding: "12px 10px",
+  borderBottom: "2px solid #e2e8f0",
+  color: "#64748b",
+  fontSize: 12,
   textTransform: "uppercase",
-  letterSpacing: "0.5px"
+};
+const cellStyle = { padding: "14px 10px", borderBottom: "1px solid #f1f5f9" };
+const emptyStyle = { padding: 24, textAlign: "center", color: "#64748b" };
+const previewStyle = {
+  marginTop: 20,
+  padding: 16,
+  display: "grid",
+  gap: 10,
+  border: "1px solid #86efac",
+  borderRadius: 8,
+  background: "#f0fdf4",
+};
+const errorStyle = { color: "#b91c1c", fontWeight: 600 };
+const successStyle = { color: "#15803d", fontWeight: 600 };
+const logoutButtonStyle = {
+  background: "transparent",
+  border: "1px solid #cbd5e1",
+  borderRadius: 6,
+  padding: "9px 14px",
+  cursor: "pointer",
 };
 
 export default BeneficiaryVerification;

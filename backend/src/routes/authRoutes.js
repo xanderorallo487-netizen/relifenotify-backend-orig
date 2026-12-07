@@ -3,6 +3,8 @@ const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 
 const pool = require("../config/db");
+const verifyToken = require("../middleware/authMiddleware");
+const requireRole = require("../middleware/requireRole");
 
 const router = express.Router();
 
@@ -10,7 +12,7 @@ const router = express.Router();
 // =========================
 // REGISTER ADMIN OR STAFF
 // =========================
-router.post("/register", async (req, res) => {
+router.post("/register", verifyToken, requireRole("admin"), async (req, res) => {
   try {
     const { full_name, email, password, role } = req.body;
 
